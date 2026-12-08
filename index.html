@@ -79,6 +79,10 @@ button:active{transform:scale(.96)}
 .hero.calm{background:linear-gradient(145deg,#26382d,#17241c);box-shadow:0 18px 38px -22px rgba(0,0,0,.7)}
 .hero.calm:before{background:radial-gradient(circle,rgba(123,224,160,.18),transparent 68%)}
 
+.nr{display:flex;align-items:center;gap:12px;margin-top:12px;padding:12px;border-radius:20px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c)}
+.nr:active{transform:scale(.985)}
+.nr .tx{flex:1;min-width:0}
+.k2{font-size:11px;letter-spacing:.12em;font-weight:800;color:var(--c)}
 .rests{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}
 .rest{font-size:13px;font-weight:650;padding:7px 12px;border-radius:99px;background:var(--card);border:1px dashed var(--line);color:var(--mute)}
 
@@ -507,6 +511,10 @@ function drawToday(){
     const first=blocks[0],cnt=blocks.length;
     h+=`<div ${I()}><div class="hero calm"><div class="k">${dayName(viewDay,today).toUpperCase()}</div><h2>${cnt?`${cnt} thing${cnt===1?'':'s'} planned`:'A free day'}</h2><div class="when">${first?`First up: ${esc(first.title)} at ${t12(first.start)}`:'Nothing scheduled yet. Tap + to plan something.'}</div></div></div>`;
   }
+  if(isToday){ // next routine sits right under the main card
+    const rts=blocks.filter(b=>b.type==='rt'&&!b.done&&b.end>now),r=rts.find(b=>b.start<=now)||rts.find(b=>b.start>now);
+    if(r){const live=r.start<=now;
+      h+=`<div ${I()}><div class="nr" style="--c:${r.color}" role="button" onclick="openRoutineForm('${r.id}')"><div class="ic">${r.emoji}</div><div class="tx"><div class="k2">${live?'ROUTINE NOW':'NEXT ROUTINE'}</div><div class="ttl">${esc(r.title)}</div><div class="sub">${t12(r.start)} – ${t12(r.end)} · ${live?'ends in '+dur(mins(now,r.end)):'in '+dur(mins(now,r.start))}</div></div><span class="chk" onclick="event.stopPropagation();tickR('${r.id}',this)">${CHECK}</span></div></div>`}}
   if(V.rests.length)h+=`<div ${I()}><div class="rests">${V.rests.map(r=>`<span class="rest">${esc(r)}</span>`).join('')}</div></div>`;
 
   // timeline
@@ -574,9 +582,10 @@ function drawTasks(){
     h+=`<div class="sec"><h3 ${k==='Overdue'?'style="color:var(--warn)"':''}>${k}</h3><span>${v.length}</span></div>`+v.map(t=>taskCard(t,now)).join('');
   }
   const done=S.tasks.filter(t=>t.status==='Done').sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||'')).slice(0,5);
-  if(done.length)h+=`<div class="sec"><h3>Recently done</h3><span>${done.length}</span></div>`+done.map(t=>taskCard(t,now)).join('');
+  if(done.length)h+=`<div class="sec"><h3>Recently done</h3><span>${done.length}</span></div>`+done.map(t=>taskCard(t,now)).join('')+`<button class="addbig" onclick="clearDone()">Clear completed</button>`;
   $('tasks').innerHTML=h||'<div class="empty"><b>Nothing here</b>Tap + to add a task.</div>';
 }
+function clearDone(){const d=S.tasks.filter(t=>t.status==='Done');if(!d.length||!confirm(`Delete ${d.length} completed task${d.length===1?'':'s'}?`))return;d.forEach(t=>{const o=L.tasks[t.id];o._del=true;put('tasks',o)});draw();toast('Cleared')}
 function setFilter(a){filter=a;buzz(6);drawTasks()}
 
 // ---------- routines tab ----------
