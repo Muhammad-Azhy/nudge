@@ -457,16 +457,57 @@ function openSync(){
   <div class="sub" style="margin-bottom:10px">${!NC.url?'Cloud sync is not set up yet. Everything is saved on this phone.':space?(synced?'Synced with the cloud.':'Waiting for a connection. Nothing is lost.'):'Enter your sync code to link this phone.'}</div>
   ${NC.url?`<div class="lbl">Sync code</div><input class="inp" id="sc" value="${esc(space)}" placeholder="Paste your code" autocomplete="off" autocapitalize="off" spellcheck="false">
   <div class="row"><button class="btn pri1" onclick="saveSpace()">Save and sync</button></div>`:''}
+  ${NC.url&&NC.vapid&&'PushManager' in window?`<div class="lbl">Reminders</div><div class="sub" style="margin-bottom:8px">${pushOn()?'On. You get a notification '+(NC.leadMin||15)+' minutes before classes, routines and timed tasks.':'Get a notification '+(NC.leadMin||15)+' minutes before classes, routines and timed tasks, even when the app is closed.'}</div><div class="row">${pushOn()?'<button class="btn" onclick="disablePush()">Turn off reminders</button>':'<button class="btn pri1" onclick="enablePush()">Turn on reminders</button>'}</div>`:''}
   ${standalone?'':`<div class="lbl">Install</div><div class="row"><button class="btn" onclick="doInstall()">Install Nudge as an app</button></div><div class="hint">If nothing happens, open the Chrome menu and tap Install app.</div>`}`;
   buzz(6);openSheet('syncSheet');
 }
+// ---------- reminders (15 min before anything) ----------
+const urlB64=v=>{const p='='.repeat((4-v.length%4)%4),b=(v+p).replace(/-/g,'+').replace(/_/g,'/'),r=atob(b);return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))};
+const pushOn=()=>localStorage.getItem('nudge_push')==='1'&&'Notification' in window&&Notification.permission==='granted';
+const rpc=(fn,body)=>fetch(NC.url+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:NC.key,Authorization:'Bearer '+NC.key,'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function enablePush(){
+  try{
+    if(!('serviceWorker' in navigator)||!('PushManager' in window))return toast('This browser cannot do notifications');
+    if(!space)return toast('Turn on sync first');
+    if(await Notification.requestPermission()!=='granted')return toast('Notifications were not allowed');
+    const reg=await navigator.serviceWorker.ready;
+    const sub=(await reg.pushManager.getSubscription())||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64(NC.vapid)});
+    const r=await rpc('nudge_push',{p_space:space,p_rows:[{kind:'push',id:'sub',deleted:false,data:{sub:sub.toJSON(),_m:Date.now()}}]});
+    if(!r.ok)throw new Error('push '+r.status);
+    localStorage.setItem('nudge_push','1');localStorage.removeItem('nudge_rem');
+    await reg.showNotification('Reminders are on',{body:'You will get a heads-up '+(NC.leadMin||15)+' minutes before things.',icon:'icon-192.png'});
+    syncReminders();openSync();toast('Reminders on')
+  }catch(e){toast('Could not turn on reminders')}
+}
+async function disablePush(){
+  try{const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();if(sub)await sub.unsubscribe();
+    await rpc('nudge_push',{p_space:space,p_rows:[{kind:'push',id:'sub',deleted:true,data:{_m:Date.now()}},{kind:'remind',id:'list',deleted:true,data:{_m:Date.now()}}]})}catch(e){}
+  localStorage.removeItem('nudge_push');localStorage.removeItem('nudge_rem');openSync();toast('Reminders off')
+}
+// Works out the next 3 days of reminders and uploads them; the server sends each one on time.
+let remBusy=false;
+async function syncReminders(){
+  if(remBusy||!NC.url||!space||!pushOn()||!navigator.onLine)return;
+  const lead=(NC.leadMin||15)*6e4,now=Date.now(),today=dstr(new Date()),items=[];
+  for(let i=0;i<3;i++){const day=addDays(today,i);
+    for(const b of blocksFor(day).out){
+      if(b.done)continue;const t=new Date(b.start).getTime(),fire=t-lead;if(fire<now-6e5)continue;
+      items.push({id:b.type+b.id+b.start,at:fire,title:b.emoji+' '+b.title,body:'Starts at '+t12(b.start)+' (in '+(NC.leadMin||15)+' min)'})}}
+  items.sort((a,b)=>a.at-b.at);
+  const h=JSON.stringify(items.map(x=>x.id+x.at+x.title));
+  if(h===localStorage.getItem('nudge_rem'))return;
+  remBusy=true;
+  try{const r=await rpc('nudge_push',{p_space:space,p_rows:[{kind:'remind',id:'list',deleted:false,data:{items,_m:Date.now()}}]});
+    if(r.ok)localStorage.setItem('nudge_rem',h)}catch(e){}finally{remBusy=false}
+}
+setInterval(()=>{if(!document.hidden)syncReminders()},60000);
 function saveSpace(){space=($('sc').value||'').trim();save();closeSheets();setSync(false);sync();toast(space?'Sync on':'Sync off')}
 async function doInstall(){if(deferred){deferred.prompt();await deferred.userChoice;deferred=null;closeSheets()}else toast('Use Chrome menu > Install app')}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 function draw(){
   const today=dstr(new Date());if(!viewDay||viewDay<today)viewDay=today;
-  rollCycles();P=planToday();drawToday();drawTasks();drawRoutines();drawChat();
+  rollCycles();P=planToday();drawToday();drawTasks();drawRoutines();drawChat();syncReminders();
   const b=$('bd');b.style.display=P.overdue?'grid':'none';b.textContent=P.overdue;ANIM=false}
 
 // ---------- today ----------
