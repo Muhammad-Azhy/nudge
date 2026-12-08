@@ -322,8 +322,9 @@ function seed(){
     {id:'r-gym',title:'Gym',emoji:'💪',time:'18:00',len:60,mode:'cycle',cycle:['Upper','Lower','Rest'],pos:0,posDay:today,area:'Health'}];
   let ch=false;
   for(const r of base){if(L.routines[r.id])continue;r._m=1;L.routines[r.id]=r;dirty.add('routines/'+r.id);ch=true}
-  const cls=[['c-oop-thu','OOP',4,'09:00','15:20'],['c-web-sun','Advanced Web',0,'09:00','10:50'],['c-web-mon','Advanced Web',1,'13:00','14:50'],['c-intro-wed1','Intro to Computers',3,'09:00','10:50'],['c-intro-wed2','Class (rename me)',3,'13:30','14:20']];
-  for(const[id,course,day,start,end]of cls){if(L.classes[id])continue;L.classes[id]={id,course,day,start,end,skip:[],_m:1};dirty.add('classes/'+id);ch=true}
+  // seed version 2 (_m:2). Anything you have edited or deleted yourself has a newer stamp and is left alone.
+  const cls=[['c-oop-thu','OOP',4,'09:00','12:50'],['c-oop-thu2','OOP',4,'13:30','15:20'],['c-web-sun','Advanced Web',0,'09:00','10:50'],['c-web-mon','Advanced Web',1,'13:00','14:50'],['c-intro-wed1','Intro to Computers',3,'09:00','10:50'],['c-intro-wed2','Intro to Computers',3,'13:30','14:20']];
+  for(const[id,course,day,start,end]of cls){const cur=L.classes[id];if(cur&&cur._m>=2)continue;L.classes[id]={id,course,day,start,end,skip:(cur&&cur.skip)||[],_m:2};dirty.add('classes/'+id);ch=true}
   if(ch){save();rebuild()}
 }
 
