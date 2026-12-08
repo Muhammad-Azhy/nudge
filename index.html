@@ -251,7 +251,7 @@ nav .badge{position:absolute;top:10px;left:calc(50% + 6px);min-width:17px;height
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const buzz=(n=12)=>{try{navigator.vibrate&&navigator.vibrate(n)}catch{}};
-let S={tasks:[],events:[],inbox:[],routines:[]}, P=null, tab='today', filter='All', synced=false, viewDay='', ANIM=true;
+let S={tasks:[],events:[],inbox:[],routines:[],classes:[]}, P=null, tab='today', filter='All', synced=false, viewDay='', ANIM=true;
 const CFG={workStart:'08:45',workEnd:'17:00',lunchStart:'12:00',lunchEnd:'13:30',eveningStart:'19:30',eveningEnd:'21:30',topN:3};
 const AREAS={College:{e:'🎓',c:'#8ab8ff'},Freelance:{e:'💻',c:'#c6a2ff'},Health:{e:'💪',c:'#7be0a0'},Social:{e:'🎮',c:'#ffb86b'},Personal:{e:'✨',c:'#ff93b8'},General:{e:'📌',c:'#b9c6bc'}};
 const aKey=a=>AREAS[a]?a:(['OOP','Advanced Web','Intro to Computers'].includes(a)?'College':'General');
@@ -278,11 +278,11 @@ const ALL7=[0,1,2,3,4,5,6], DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], DL=[
 // ---------- data: stored on this phone, synced to the cloud ----------
 const NC=window.NUDGE||{};
 const SK='nudge_v1';
-let L={tasks:{},events:{},inbox:{},routines:{},logs:{}}, dirty=new Set(), cursor='1970-01-01T00:00:00Z', space='', syncing=false;
-try{const c=JSON.parse(localStorage.getItem(SK)||'null');if(c){L={tasks:{},events:{},inbox:{},routines:{},logs:{},...c.L};dirty=new Set(c.dirty||[]);cursor=c.cursor||cursor;space=c.space||''}}catch{}
+let L={tasks:{},events:{},inbox:{},routines:{},logs:{},classes:{}}, dirty=new Set(), cursor='1970-01-01T00:00:00Z', space='', syncing=false;
+try{const c=JSON.parse(localStorage.getItem(SK)||'null');if(c){L={tasks:{},events:{},inbox:{},routines:{},logs:{},classes:{},...c.L};dirty=new Set(c.dirty||[]);cursor=c.cursor||cursor;space=c.space||''}}catch{}
 const newId=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-3);
 const save=()=>{try{localStorage.setItem(SK,JSON.stringify({L,dirty:[...dirty],cursor,space}))}catch{}};
-function rebuild(){for(const k of['tasks','events','inbox','routines'])S[k]=Object.values(L[k]).filter(x=>!x._del);S.inbox.sort((a,b)=>(a.at||'').localeCompare(b.at||''))}
+function rebuild(){for(const k of['tasks','events','inbox','routines','classes'])S[k]=Object.values(L[k]).filter(x=>!x._del);S.inbox.sort((a,b)=>(a.at||'').localeCompare(b.at||''))}
 function put(kind,o){o._m=Date.now();L[kind][o.id]=o;dirty.add(kind+'/'+o.id);save();rebuild();queueSync()}
 let st=0;function queueSync(){clearTimeout(st);st=setTimeout(sync,600)}
 function syncLabel(){if(!NC.url)return'Saved on this phone';if(!space)return'Tap to turn on sync';return synced?'Synced':'Offline · will sync later'}
@@ -322,6 +322,8 @@ function seed(){
     {id:'r-gym',title:'Gym',emoji:'💪',time:'18:00',len:60,mode:'cycle',cycle:['Upper','Lower','Rest'],pos:0,posDay:today,area:'Health'}];
   let ch=false;
   for(const r of base){if(L.routines[r.id])continue;r._m=1;L.routines[r.id]=r;dirty.add('routines/'+r.id);ch=true}
+  const cls=[['c-oop-thu','OOP',4,'09:00','15:20'],['c-web-sun','Advanced Web',0,'09:00','10:50'],['c-web-mon','Advanced Web',1,'13:00','14:50'],['c-intro-wed1','Intro to Computers',3,'09:00','10:50'],['c-intro-wed2','Class (rename me)',3,'13:30','14:20']];
+  for(const[id,course,day,start,end]of cls){if(L.classes[id])continue;L.classes[id]={id,course,day,start,end,skip:[],_m:1};dirty.add('classes/'+id);ch=true}
   if(ch){save();rebuild()}
 }
 
@@ -369,6 +371,9 @@ function repeatText(r){
 function blocksFor(day){
   const out=[],rests=[];
   S.events.filter(e=>e.start&&e.start.slice(0,10)===day).forEach(e=>out.push({type:'ev',id:e.id,title:e.title,start:e.start,end:e.end||addMin(e.start,60),sub:e.place||'',emoji:'📅',color:'#8ab8ff'}));
+  S.classes.filter(c=>c.day===wd(day)).forEach(c=>{
+    if((c.skip||[]).includes(day)){rests.push(`🎓 ${c.course} · cancelled`);return}
+    out.push({type:'cl',id:c.id,title:c.course,start:day+'T'+c.start,end:day+'T'+c.end,sub:c.place||'',emoji:'🎓',color:'#8ab8ff'})});
   S.routines.forEach(r=>{
     const s=routineSlot(r,day);if(!s)return;
     if(s.rest){rests.push(`${r.emoji||'😴'} ${r.title} · rest day`);return}
@@ -480,8 +485,10 @@ function drawToday(){
   const blocks=V.out;
   // hero
   if(isToday){
-    const cur=blocks.find(b=>!b.done&&b.start<=now&&b.end>now), nxt=blocks.find(b=>!b.done&&b.start>now);
-    const act=b=>b&&(b.type==='rt'||b.type==='tk')?`<button class="hbtn" onclick="${b.type==='rt'?`tickR('${b.id}',this)`:`finish('${b.id}',this)`}">Mark done</button>`:'';
+    // the hero is about classes, events and tasks; routines (gym, skincare) stay in the timeline only
+    const cand=blocks.filter(b=>b.type!=='rt').concat(P.top.filter(x=>x.suggested).map(x=>({type:'sg',id:x.task.id,title:x.task.title,start:x.suggested.start,end:x.suggested.end,sub:'Suggested time',emoji:AREAS[aKey(x.task.area)].e}))).sort((a,b)=>a.start.localeCompare(b.start));
+    const cur=cand.find(b=>!b.done&&b.start<=now&&b.end>now), nxt=cand.find(b=>!b.done&&b.start>now);
+    const act=b=>b&&(b.type==='tk'||b.type==='sg')?`<button class="hbtn" onclick="finish('${b.id}',this)">Mark done</button>`:'';
     if(cur){
       const pr=Math.min(100,Math.max(0,mins(cur.start,now)/Math.max(1,mins(cur.start,cur.end))*100));
       h+=`<div ${I()}><div class="hero"><div class="k"><span class="live"></span>HAPPENING NOW</div><h2>${cur.emoji} ${esc(cur.title)}</h2><div class="when">${t12(cur.start)} – ${t12(cur.end)}${cur.sub?' · '+esc(cur.sub):''}</div><div class="bar"><i style="width:${pr}%"></i></div><div class="count">Ends in ${dur(mins(now,cur.end))}${nxt?` · then ${esc(nxt.title)} at ${t12(nxt.start)}`:''}</div>${act(cur)}</div></div>`;
@@ -511,9 +518,9 @@ function drawToday(){
       const past=isToday&&b.end<=now,live=isToday&&b.start<=now&&b.end>now;
       const cls=`it ${b.kind} ${past?'past':''} ${live?'now':''} ${b.done?'done':''}`;
       const tm=`<div class="tm"><b>${t12(b.start).replace(' ','&nbsp;')}</b>${t12(b.end).replace(' ','&nbsp;')}</div><div class="dot"></div>`;
-      const open=b.kind==='rt'?`openRoutineForm('${b.id}')`:(b.kind==='tk'||b.kind==='sg')?`openTaskForm('${b.id}')`:'';
+      const open=b.kind==='cl'?`openClassForm('${b.id}','${viewDay}')`:b.kind==='rt'?`openRoutineForm('${b.id}')`:(b.kind==='tk'||b.kind==='sg')?`openTaskForm('${b.id}')`:'';
       const chkFn=b.kind==='rt'?`tickR('${b.id}',this)`:b.kind==='tk'||b.kind==='sg'?(b.done?`reopen('${b.id}')`:`finish('${b.id}',this)`):'';
-      let sub=b.kind==='ev'?`${dur(mins(b.start,b.end))}${b.sub?' · '+esc(b.sub):''}`:b.kind==='sg'?esc(b.sub):`${dur(mins(b.start,b.end))}${b.kind==='tk'?' · '+esc(b.pri||'')+' priority':''}`;
+      let sub=b.kind==='ev'||b.kind==='cl'?`${dur(mins(b.start,b.end))}${b.sub?' · '+esc(b.sub):''}`:b.kind==='sg'?esc(b.sub):`${dur(mins(b.start,b.end))}${b.kind==='tk'?' · '+esc(b.pri||'')+' priority':''}`;
       const extra=[b.clash?'<span class="tag over">Overlaps another block</span>':'',b.streak>=2?`<span class="tag fire">🔥 ${b.streak}</span>`:'',(b.kind==='rt'&&past&&!b.done)?'<span class="tag md">Not done yet</span>':''].join('');
       return`<div class="${cls}" style="--c:${b.color}">${tm}<div class="bd" ${open?`role="button" onclick="${open}"`:''}><div class="ic">${b.emoji}</div><div class="tx"><div class="ttl">${esc(b.title)}</div><div class="sub">${sub}</div>${extra?`<div class="tags">${extra}</div>`:''}</div>${chkFn?`<span class="chk ${b.done?'on':''}" onclick="event.stopPropagation();${chkFn}">${CHECK}</span>`:''}</div></div>`;
     }).join('')+'</div>';
@@ -583,6 +590,8 @@ function drawRoutines(){
       <div class="tags"><span class="tag ${done?'ar':''}">${status}</span>${stk>=2?`<span class="tag fire">🔥 ${stk}</span>`:''}</div><div class="dots">${dots}</div></div>
       ${s&&s.on&&!r.off?`<span class="chk ${done?'on':''}" onclick="event.stopPropagation();tickR('${r.id}',this)">${CHECK}</span>`:''}</div>`}).join('');
   h+=`<button class="addbig" onclick="openRoutineForm()">+ New routine</button>`;
+  const cl=[...S.classes].sort((a,b)=>a.day-b.day||a.start.localeCompare(b.start));
+  h+=`<div class="sec"><h3>Weekly classes</h3><span>${cl.length}</span></div>`+cl.map(c=>`<div class="rcard" style="--c:#8ab8ff" role="button" onclick="openClassForm('${c.id}')"><div class="ic">🎓</div><div class="mid"><div class="ttl">${esc(c.course)}</div><div class="sub">${DN[c.day]} · ${h12(c.start)} – ${h12(c.end)}${c.place?' · '+esc(c.place):''}</div></div></div>`).join('')+`<button class="addbig" onclick="openClassForm()">+ New class</button>`;
   $('routines').innerHTML=h;
 }
 function tickR(id,el){
@@ -627,14 +636,14 @@ $('scrim').onclick=closeSheets;
 $('fab').onclick=()=>{buzz();openTaskForm();setTimeout(()=>{const i=$('f-title');i&&i.focus()},300)};
 
 // ----- shared form pieces -----
-function tpHTML(val,fn){
+function tpHTML(val,fn,p='tp'){
   let h='',m='00',ap='AM';
   if(val){const[H,M]=val.split(':').map(Number);ap=H>=12?'PM':'AM';h=H%12||12;m=pad(M)}
   const ms=[];for(let i=0;i<60;i+=5)ms.push(pad(i));if(!ms.includes(m))ms.push(m),ms.sort();
-  return`<div class="tp"><select class="sel" id="tp-h" onchange="${fn}()"><option value="">--</option>${[12,1,2,3,4,5,6,7,8,9,10,11].map(x=>`<option ${x==h?'selected':''}>${x}</option>`).join('')}</select>:
-  <select class="sel" id="tp-m" onchange="${fn}()">${ms.map(x=>`<option ${x===m?'selected':''}>${x}</option>`).join('')}</select>
-  <select class="sel" id="tp-a" onchange="${fn}()"><option ${ap==='AM'?'selected':''}>AM</option><option ${ap==='PM'?'selected':''}>PM</option></select></div>`}
-function tpRead(){const h=$('tp-h').value;if(!h)return'';return pad((+h)%12+($('tp-a').value==='PM'?12:0))+':'+$('tp-m').value}
+  return`<div class="tp"><select class="sel" id="${p}-h" onchange="${fn}()"><option value="">--</option>${[12,1,2,3,4,5,6,7,8,9,10,11].map(x=>`<option ${x==h?'selected':''}>${x}</option>`).join('')}</select>:
+  <select class="sel" id="${p}-m" onchange="${fn}()">${ms.map(x=>`<option ${x===m?'selected':''}>${x}</option>`).join('')}</select>
+  <select class="sel" id="${p}-a" onchange="${fn}()"><option ${ap==='AM'?'selected':''}>AM</option><option ${ap==='PM'?'selected':''}>PM</option></select></div>`}
+function tpRead(p='tp'){const h=$(p+'-h').value;if(!h)return'';return pad((+h)%12+($(p+'-a').value==='PM'?12:0))+':'+$(p+'-m').value}
 const QT=[['7 AM','07:00'],['9 AM','09:00'],['12 PM','12:00'],['3 PM','15:00'],['6 PM','18:00'],['9 PM','21:00']];
 const DURS=[['15m',15],['30m',30],['45m',45],['1h',60],['1.5h',90],['2h',120]];
 const chipRow=(items,isOn,fn)=>`<div class="wrap">${items.map(([lab,val])=>`<button class="chip ${isOn(val)?'on':''}" onclick="${fn}(${typeof val==='string'?`'${val}'`:val})">${lab}</button>`).join('')}</div>`;
@@ -744,6 +753,38 @@ function saveRoutine(quiet){
   put('routines',o);ANIM=true;closeSheets();draw();buzz(16);toast(quiet?(R.off?'Paused':'Resumed'):R.isNew?'Routine added':'Saved');
 }
 function delRoutine(id){if(!confirm('Delete this routine? Its history goes too.'))return;const r=L.routines[id];if(r){r._del=true;put('routines',r)}closeSheets();draw()}
+
+// ----- weekly class form -----
+let CF=null;
+function openClassForm(id,day){
+  const c=id&&L.classes[id];
+  CF=c?{id,course:c.course,day:c.day,start:c.start,end:c.end,place:c.place||'',date:day||''}:{course:'',day:wd(dstr(new Date())),start:'09:00',end:'10:50',place:'',isNew:true};
+  renderCF();buzz(6);openSheet('formSheet');
+}
+function renderCF(){
+  const C=CF,c=C.id&&L.classes[C.id],skipped=!!(c&&C.date&&(c.skip||[]).includes(C.date));
+  $('formSheet').innerHTML=`<div class="grab"></div><h4>${C.isNew?'New class':'Edit class'}</h4>
+  <input class="inp" value="${esc(C.course)}" oninput="CF.course=this.value" placeholder="Course name, e.g. OOP" autocomplete="off">
+  <div class="lbl">Day of the week</div>
+  <div class="days">${DL.map((d,i)=>`<button class="${C.day===i?'on':''}" onclick="cfDay(${i})">${d}</button>`).join('')}</div>
+  <div class="hint">${DN[C.day]}s, every week.</div>
+  <div class="lbl">Starts</div>${tpHTML(C.start,'cfTime','cs')}
+  <div class="lbl">Ends</div>${tpHTML(C.end,'cfTime','ce')}
+  <div class="lbl">Room (optional)</div><input class="inp" value="${esc(C.place)}" oninput="CF.place=this.value" placeholder="e.g. Lab 3" autocomplete="off">
+  <div class="row" style="margin-top:18px"><button class="btn pri1" onclick="saveClass()">${C.isNew?'Add class':'Save'}</button></div>
+  ${C.isNew?'':`<div class="row">${C.date?`<button class="btn" onclick="skipClass(${skipped?'false':'true'})">${skipped?'Restore on '+dayName(C.date,dstr(new Date())):'Cancel only '+dayName(C.date,dstr(new Date()))}</button>`:''}<button class="btn dng" onclick="delClass('${C.id}')">Delete</button></div>`}`;
+}
+function cfDay(i){CF.day=i;buzz(6);renderCF()}
+function cfTime(){CF.start=tpRead('cs')||CF.start;CF.end=tpRead('ce')||CF.end}
+function saveClass(){
+  cfTime();const C=CF,course=C.course.trim();if(!course){toast('Give the class a name');return}
+  if(C.end<=C.start){toast('End time must be after the start');return}
+  const o=C.id?L.classes[C.id]:{id:newId(),skip:[]};
+  Object.assign(o,{course,day:C.day,start:C.start,end:C.end});if(C.place.trim())o.place=C.place.trim();else delete o.place;
+  put('classes',o);ANIM=true;closeSheets();draw();buzz(16);toast(C.isNew?'Class added':'Saved');
+}
+function skipClass(on){const c=L.classes[CF.id];if(!c)return;const s=new Set(c.skip||[]);on?s.add(CF.date):s.delete(CF.date);c.skip=[...s];put('classes',c);closeSheets();draw();toast(on?'Cancelled for that day':'Restored')}
+function delClass(id){if(!confirm('Delete this class from your weekly schedule?'))return;const c=L.classes[id];if(c){c._del=true;put('classes',c)}closeSheets();draw()}
 
 // tabs
 function go(t){
